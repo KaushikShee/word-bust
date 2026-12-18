@@ -881,16 +881,16 @@ kbd {
 
 /* ---------- Endless & finale ---------- */
 
-.lvl.endless .lvl-id {
+.lvl.accent .lvl-id {
   font-size: 22px;
   color: var(--volt);
 }
 
-.lvl.endless.locked .lvl-id {
+.lvl.accent.locked .lvl-id {
   color: var(--fog);
 }
 
-.lvl.endless:not(.locked) .lvl-word {
+.lvl.accent:not(.locked) .lvl-word {
   color: var(--volt);
 }
 
@@ -1043,4 +1043,33 @@ kbd {
   .heat-note {
     display: none;
   }
+}
+
+/* ---------- Modes: sprint clock, daily streak ---------- */
+
+.lvl-num.warn {
+  color: var(--signal);
+  animation: bump 0.22s ease-out;
+}
+
+.hud.no-lives .lives {
+  visibility: hidden;
+}
+
+.res-streak {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 8px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: var(--soft);
+}
+
+.res-streak b {
+  font-family: var(--display);
+  font-weight: 900;
+  font-size: 44px;
+  line-height: 1;
+  color: var(--volt);
 }

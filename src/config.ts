@@ -140,3 +140,16 @@ export const PRACTICE: LevelDef = {
   gap: 12,
   pool: [],
 };
+
+/** 60-second time attack: words keep coming, crashes cost the streak but never a life. */
+export const SPRINT_SECONDS = 60;
+export const SPRINT: LevelDef = {
+  id: 9,
+  name: 'SPRINT',
+  tagline: '60 seconds. No lives',
+  twist: 'none',
+  count: Infinity,
+  speed: [5.2, 5.2],
+  gap: 9,
+  pool: [],
+};

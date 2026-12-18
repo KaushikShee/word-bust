@@ -41,6 +41,7 @@ Stars: clear = 1, 90%+ accuracy = 2, 96%+ accuracy with no lives lost = 3. Progr
 | `src/audio.ts` | Web Audio synth SFX + adaptive music |
 | `src/hud.ts`, `src/style.css` | DOM overlay: HUD, menu, results |
 | `src/coach.ts` | Typing coach: per-keystroke tracker, tip rules, 20-run history in localStorage, weak-key practice drills |
+| `src/daily.ts` | Daily number from the local date, seeded word list and twist, share text |
 | `src/config.ts` | Colors, lane tuning, level definitions and word lists |
 | `scripts/build-font.mjs` | Regenerates `src/assets/unbounded-black.typeface.json` from the Unbounded 900 font (`node scripts/build-font.mjs`) |
 
@@ -53,3 +54,15 @@ Ink `#0B0B0C` room, graphite keyboard, bone `#ECE8DF` ceramic letters. Volt `#D8
 ## Coach & practice
 
 Every run records each keystroke: per-key hits and misses, wrong-key pairs, gaps between keys, letter-pair timing, word start delay, misses near the keyboard and how crashes happened. The results screen shows typing speed (WPM while actually typing), a pace band with the next goal, two things to fix and one strength, and colours the 3D keyboard by key accuracy. Press **P** on any results screen for a 16-word practice drill built from the weakest keys and slowest letter pairs; practice never costs a life. The last 20 runs are kept in `localStorage` (`wordbust.coach.v1`) for trend tips such as "P is improving".
+
+## Modes
+
+The menu is a hub: type a mode's name to pick it.
+
+| Mode | What it is |
+|---|---|
+| CAMPAIGN | Opens the five levels (⌫ goes back to the hub) |
+| ENDLESS | Unlocked by clearing BLACKOUT |
+| DAILY | Same 20 words, order and twist for everyone on the same date (seeded from the local date, no server). The first run of the day counts and builds a day streak; replays are marked "not counted". Press **C** on the results to copy a spoiler-free result card |
+| SPRINT | 60-second time attack. Words keep coming, crashes cost the streak but never a life. Best word count is saved |
+| PRACTICE | Drill built from your weak keys |

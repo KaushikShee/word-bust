@@ -4,7 +4,8 @@ import { Keyboard } from './keyboard';
 import { GlyphKit, Word } from './letters';
 import { Fx } from './fx';
 import { Sound } from './audio';
-import { Hud, type ResultData } from './hud';
+import { Hud, type MenuItem, type ResultData } from './hud';
+import { dailyNumber, makeDaily, shareText } from './daily';
 import {
   COLORS,
   ENDLESS,
@@ -13,6 +14,8 @@ import {
   LEVELS,
   MAX_MULT,
   PRACTICE,
+  SPRINT,
+  SPRINT_SECONDS,
   STREAK_FOR_FULL_GLOW,
   STREAK_PER_MULT,
   type LevelDef,
@@ -22,6 +25,7 @@ import { loadProgress, saveProgress, type Progress } from './storage';
 import { Tracker, buildDrill, coach, loadHistory, saveRun, type RunSummary } from './coach';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'finale' | 'results';
+type MenuPageId = 'hub' | 'campaign';
 
 /** One bar on the results chart: seconds a word took to break. */
 export interface WordStat {
@@ -125,6 +129,17 @@ export class Game {
   private drillPairs: string[] = [];
   private dangerNow = 0;
 
+  // Menu hub.
+  private menuPage: MenuPageId = 'hub';
+  private pendingGo: (() => void) | null = null;
+
+  // Sprint and daily.
+  private sprintLeft = 0;
+  private lastSec = -1;
+  private dailyN = 0;
+  private dailyCounted = false;
+  private shareCopy = '';
+
   private menuBuf = '';
   private time = 0;
   private lastFrame = 0;
@@ -157,6 +172,19 @@ export class Game {
 
   private get practice(): boolean {
     return this.level === PRACTICE;
+  }
+
+  private get sprint(): boolean {
+    return this.level === SPRINT;
+  }
+
+  private get daily(): boolean {
+    return this.level.id === 8;
+  }
+
+  /** Where leaving a run goes back to: campaign levels return to their list. */
+  private backPage(): MenuPageId {
+    return this.level.id <= LEVELS.length ? 'campaign' : 'hub';
   }
 
   start(): void {
@@ -242,37 +270,92 @@ export class Game {
         break;
       case 'paused':
         if (k === 'Escape') this.resume();
-        else if (k === 'Backspace') this.enterMenu();
+        else if (k === 'Backspace') this.enterMenu(this.backPage());
         break;
       case 'finale':
         if (k === 'Escape' || k === 'Enter') this.endFinale();
         break;
       case 'results':
         if (k === 'Enter') this.startLevel(this.level);
-        else if (k === 'Backspace' || k === 'Escape') this.enterMenu();
+        else if (k === 'Backspace' || k === 'Escape') this.enterMenu(this.backPage());
+        else if (ch === 'c' && this.daily) this.copyDaily();
         else if (k === ' ' && this.nextLevel) this.startLevel(this.nextLevel);
         else if (ch === 'p' && !this.finale) this.startLevel(PRACTICE);
         break;
     }
   }
 
-  /** Every row on the level menu, endless last. */
-  private menuLevels(): LevelDef[] {
-    return [...LEVELS, ENDLESS];
+  /** Rows of the current menu page, each with what picking it does. */
+  private menuEntries(): { item: MenuItem; go: () => void }[] {
+    const p = this.progress;
+    if (this.menuPage === 'campaign') {
+      return LEVELS.map((l, i) => {
+        const locked = l.id > p.unlocked;
+        return {
+          item: { id: pad(l.id), name: l.name, tagline: l.tagline, state: 'LOCKED', stateHtml: this.hud.gems(p.stars[i]), locked },
+          go: () => this.startLevel(l),
+        };
+      });
+    }
+    const n = dailyNumber();
+    const today = makeDaily(n);
+    const played = p.daily.result?.day === n ? p.daily.result : null;
+    const streak = this.dailyStreak();
+    const stars = p.stars.reduce((a, b) => a + b, 0);
+    const twist = today.twist === 'none' ? 'clean' : today.twist;
+    return [
+      {
+        item: { id: 'LV', name: 'CAMPAIGN', tagline: 'Five levels, five twists', state: `${stars} / ${p.stars.length * 3} STARS`, locked: false },
+        go: () => this.enterMenu('campaign'),
+      },
+      {
+        item: {
+          id: '∞', name: 'ENDLESS', tagline: ENDLESS.tagline, locked: !p.finished, accent: true,
+          state: !p.finished ? `CLEAR ${pad(LEVELS.length)}` : p.endlessWave ? `W${pad(p.endlessWave)} · ${p.endlessBest}` : 'NEW',
+        },
+        go: () => this.startLevel(ENDLESS),
+      },
+      {
+        item: {
+          id: 'DY', name: 'DAILY', tagline: `#${n} · ${twist} · same for all`, locked: false, accent: !played,
+          state: played
+            ? `DONE · ${played.wpm} WPM`
+            : streak > 0
+              ? `NEW · ${streak}-DAY STREAK`
+              : 'NEW TODAY',
+        },
+        go: () => this.startLevel(today),
+      },
+      {
+        item: { id: 'SP', name: 'SPRINT', tagline: SPRINT.tagline, state: p.sprintBest ? `BEST ${p.sprintBest} WORDS` : 'NEW', locked: false },
+        go: () => this.startLevel(SPRINT),
+      },
+      {
+        item: {
+          id: 'PR', name: 'PRACTICE', tagline: PRACTICE.tagline, locked: false,
+          state: this.drillKeys.length ? `FOCUS ${this.drillKeys.map((k) => k.toUpperCase()).join(' · ')}` : 'MIXED KEYS',
+        },
+        go: () => this.startLevel(PRACTICE),
+      },
+    ];
   }
 
-  private isOpen(l: LevelDef): boolean {
-    return l === ENDLESS ? this.progress.finished : l.id <= this.progress.unlocked;
-  }
-
-  private matches(prefix: string): LevelDef[] {
-    return this.menuLevels().filter((l) => this.isOpen(l) && l.name.toLowerCase().startsWith(prefix));
+  /** Current daily streak; it lapses once a whole day is skipped. */
+  private dailyStreak(): number {
+    const d = this.progress.daily;
+    return d.last >= dailyNumber() - 1 ? d.streak : 0;
   }
 
   private menuKey(k: string, ch: string): void {
     if (this.startIn >= 0) return;
     if (k === 'Backspace' || k === 'Escape') {
-      if (!this.menuBuf) return;
+      if (!this.menuBuf) {
+        if (this.menuPage === 'campaign') {
+          this.sound.uiTick();
+          this.enterMenu('hub');
+        }
+        return;
+      }
       this.menuBuf = k === 'Escape' ? '' : this.menuBuf.slice(0, -1);
       this.sound.uiTick();
       this.hud.menuTyped(this.menuBuf);
@@ -281,7 +364,8 @@ export class Game {
     }
     if (!/^[a-z]$/.test(ch)) return;
     const next = this.menuBuf + ch;
-    const open = this.matches(next);
+    const entries = this.menuEntries();
+    const open = entries.filter((e) => !e.item.locked && e.item.name.toLowerCase().startsWith(next));
     this.sound.click();
     if (open.length === 0) {
       this.keyboard.press(ch, 'bad');
@@ -298,12 +382,12 @@ export class Game {
     if (top) this.fx.burst(top, { count: 8, speed: 4, colors: [C.volt, C.white], life: 0.45 });
     this.menuBuf = next;
     this.hud.menuTyped(next);
-    if (open.length === 1 && open[0].name.toLowerCase() === next) {
-      this.hud.menuPick(open[0].id);
+    if (open.length === 1 && open[0].item.name.toLowerCase() === next) {
+      this.hud.menuPick(entries.indexOf(open[0]));
       this.sound.uiSelect();
       this.keyboard.setHint(null);
-      this.startIn = 0.45;
-      this.level = open[0];
+      this.startIn = this.menuPage === 'hub' && open[0].item.name === 'CAMPAIGN' ? 0.3 : 0.45;
+      this.pendingGo = open[0].go;
     } else {
       this.menuHint();
     }
@@ -311,18 +395,25 @@ export class Game {
 
   /** Light up the key a player most likely wants next in the menu. */
   private menuHint(): void {
+    const p = this.progress;
     if (!this.menuBuf) {
-      const lvl = this.progress.finished ? ENDLESS : LEVELS[this.progress.unlocked - 1];
-      this.keyboard.setHint(lvl.name[0].toLowerCase());
+      let name: string;
+      if (this.menuPage === 'campaign') name = LEVELS[p.unlocked - 1].name;
+      else if (!p.finished) name = 'CAMPAIGN';
+      else if (p.daily.result?.day !== dailyNumber()) name = 'DAILY';
+      else name = 'ENDLESS';
+      this.keyboard.setHint(name[0].toLowerCase());
       return;
     }
-    const open = this.matches(this.menuBuf);
-    this.keyboard.setHint(open.length === 1 ? open[0].name[this.menuBuf.length].toLowerCase() : null);
+    const open = this.menuEntries().filter((e) => !e.item.locked && e.item.name.toLowerCase().startsWith(this.menuBuf));
+    this.keyboard.setHint(open.length === 1 ? open[0].item.name[this.menuBuf.length].toLowerCase() : null);
   }
 
   // ---------------- mode changes ----------------
 
-  private enterMenu(): void {
+  private enterMenu(page: MenuPageId = 'hub'): void {
+    this.menuPage = page;
+    this.pendingGo = null;
     this.clearWords();
     this.fx.clear();
     this.sound.stopMusic();
@@ -337,7 +428,18 @@ export class Game {
     this.stage.setGlow(0);
     this.stage.danger = 0;
     this.hud.setDanger(0);
-    this.hud.showMenu(this.menuLevels(), this.progress);
+    const p = this.progress;
+    const hub = page === 'hub';
+    this.hud.showMenu(
+      {
+        head: hub ? 'TYPE A MODE TO PLAY' : "CAMPAIGN · TYPE A LEVEL'S NAME",
+        foot: hub
+          ? '<kbd>esc</kbd> pause in game · physical keyboard required'
+          : '<kbd>⌫</kbd> back to modes · <kbd>esc</kbd> pause in game',
+        stats: { wpm: Math.max(0, ...p.wpm, p.sprintWpm), stars: `${p.stars.reduce((a, b) => a + b, 0)} / ${p.stars.length * 3}`, streak: this.dailyStreak() },
+      },
+      this.menuEntries().map((e) => e.item),
+    );
     this.menuHint();
   }
 
@@ -350,7 +452,12 @@ export class Game {
     this.keyboard.setHeat(null);
     if (def === PRACTICE) {
       this.queue = buildDrill(this.drillKeys, this.drillPairs, def.count);
-    } else if (def !== ENDLESS) {
+    } else if (def.id === 8) {
+      // Daily: fixed order, so every player faces the same run.
+      this.queue = [...def.pool];
+      this.dailyN = dailyNumber();
+      this.dailyCounted = this.progress.daily.result?.day !== this.dailyN;
+    } else if (def !== ENDLESS && def !== SPRINT) {
       const pool = shuffle([...def.pool]);
       while (pool.length < def.count) pool.push(...shuffle([...def.pool]));
       this.queue = pool.slice(0, def.count);
@@ -362,8 +469,10 @@ export class Game {
     this.finale = null;
     this.quiet = false;
     this.recent = [];
-    this.wave = 1;
-    this.setTwists(def === ENDLESS ? [] : def.twist === 'none' ? [] : [def.twist]);
+    this.wave = def === SPRINT ? 3 : 1;
+    this.sprintLeft = SPRINT_SECONDS;
+    this.lastSec = -1;
+    this.setTwists(def.twist === 'none' ? [] : [def.twist]);
     this.stage.setGlow(0);
     this.hud.hideMenu();
     this.hud.hideResults();
@@ -372,6 +481,10 @@ export class Game {
     if (def === ENDLESS) {
       this.hud.setWave(1);
       this.hud.banner('WAVE 01', 'ENDLESS', def.tagline);
+    } else if (def === SPRINT) {
+      this.hud.banner(`${SPRINT_SECONDS} SECONDS`, 'SPRINT', 'Break as many words as you can');
+    } else if (def.id === 8) {
+      this.hud.banner(`DAILY #${this.dailyN}`, 'DAILY', this.dailyCounted ? 'First run today counts' : 'Replay · not counted');
     } else if (def === PRACTICE) {
       const focus = this.drillKeys.length ? `Focus: ${this.drillKeys.map((k) => k.toUpperCase()).join(' · ')}` : 'Mixed keys. No lives lost';
       this.hud.banner('DRILL', 'PRACTICE', focus);
@@ -436,7 +549,22 @@ export class Game {
     let speed: number;
     let gap: number;
     let prog: number;
-    if (this.endless) {
+    if (this.sprint) {
+      this.sprintLeft -= dt;
+      const sec = Math.max(0, Math.ceil(this.sprintLeft));
+      if (sec !== this.lastSec) {
+        this.lastSec = sec;
+        this.hud.setClock(sec, sec <= 10);
+        if (sec <= 10 && sec > 0) this.sound.uiTick();
+      }
+      if (this.sprintLeft <= 0) {
+        this.endSprint();
+        return;
+      }
+      prog = 1 - this.sprintLeft / SPRINT_SECONDS;
+      speed = L.speed[0];
+      gap = L.gap;
+    } else if (this.endless) {
       const wave = 1 + Math.floor(done / ENDLESS_WAVE);
       if (wave > this.wave) this.nextWave(wave);
       prog = (done % ENDLESS_WAVE) / ENDLESS_WAVE;
@@ -511,8 +639,19 @@ export class Game {
     this.stage.kick(1.2);
   }
 
-  /** Endless word picker: longer words unlock as the waves climb, no recent repeats. */
-  private endlessWord(): string {
+  /** Time's up: whatever is still on the lane breaks apart, then results. */
+  private endSprint(): void {
+    for (const w of [...this.words]) {
+      this.fx.shatter(w.pieces(), 'blast', C.bone);
+      this.removeWord(w);
+    }
+    this.hud.setClock(0, true);
+    this.stage.addShake(0.3);
+    this.finish(true);
+  }
+
+  /** Random word picker for endless and sprint: longer words unlock as the waves climb, no recent repeats. */
+  private randomWord(): string {
     const lo = Math.min(2, Math.max(0, this.wave - 3));
     const hi = Math.min(LEVELS.length - 1, this.wave);
     for (let tries = 0; tries < 20; tries++) {
@@ -558,7 +697,7 @@ export class Game {
   }
 
   private spawnWord(): void {
-    const text = this.endless ? this.endlessWord() : this.queue[this.run.spawned];
+    const text = this.endless || this.sprint ? this.randomWord() : this.queue[this.run.spawned];
     this.run.spawned++;
     this.addWord(text, LANE.spawnZ);
   }
@@ -692,7 +831,7 @@ export class Game {
     const r = this.run;
     r.crashed++;
     // Practice never costs a life: it is for learning, not surviving.
-    if (!this.practice) r.lives--;
+    if (!this.practice && !this.sprint) r.lives--;
     this.tracker.crash(w.index > 0);
     r.streak = 0;
     r.mult = 1;
@@ -762,6 +901,50 @@ export class Game {
     this.drillPairs = this.tracker.slowPairs().slice(0, 2).map((p) => p.pair);
     this.keyboard.setHeat(this.tracker.accuracy());
 
+    if (this.sprint) {
+      const newBest = r.cleared > p.sprintBest;
+      if (newBest) {
+        p.sprintBest = r.cleared;
+        p.sprintWpm = Math.round(wpm);
+      }
+      saveProgress(p);
+      this.nextLevel = null;
+      this.mode = 'results';
+      this.stage.setGlow(0.3);
+      this.hud.showResults({
+        won: true, level: L, wpm, acc, score: r.score, streak: r.best, stars: 0, cleared: r.cleared,
+        next: null, newBest: newBest && r.cleared > 0, words: r.words.slice(-60), coach: report,
+        sprint: SPRINT_SECONDS, back: 'Modes',
+      });
+      return;
+    }
+
+    if (this.daily) {
+      const n = this.dailyN;
+      const d = p.daily;
+      if (this.dailyCounted) {
+        d.streak = d.last === n - 1 ? d.streak + 1 : 1;
+        d.bestStreak = Math.max(d.bestStreak, d.streak);
+        d.last = n;
+      }
+      const share = shareText(n, { wpm, acc, cleared: r.cleared, count: L.count, twist: L.twist, streak: d.streak }, r.words);
+      if (this.dailyCounted) {
+        d.result = { day: n, wpm: Math.round(wpm), acc, score: r.score, cleared: r.cleared, count: L.count, won: this.won, share };
+      }
+      saveProgress(p);
+      // Replays share the counted result, so the posted score is always the first attempt.
+      this.shareCopy = d.result?.day === n ? d.result.share : share;
+      this.nextLevel = null;
+      this.mode = 'results';
+      this.stage.setGlow(this.won ? 0.6 : 0);
+      this.hud.showResults({
+        won: this.won, level: L, wpm, acc, score: r.score, streak: r.best, stars: 0, cleared: r.cleared,
+        next: null, newBest: false, words: r.words, coach: report,
+        daily: { n, counted: this.dailyCounted, streak: d.streak, twist: L.twist }, back: 'Modes',
+      });
+      return;
+    }
+
     if (this.practice) {
       this.nextLevel = null;
       this.mode = 'results';
@@ -769,7 +952,7 @@ export class Game {
       this.hud.showResults({
         won: true, level: L, wpm, acc, score: r.score, streak: r.best, stars: 0,
         cleared: r.cleared, next: null, newBest: false, words: r.words, coach: report,
-        practice: drillAcc,
+        practice: drillAcc, back: 'Modes',
       });
       return;
     }
@@ -785,7 +968,7 @@ export class Game {
       this.hud.showResults({
         won: false, level: L, wpm, acc, score: r.score, streak: r.best, stars: 0,
         cleared: r.cleared, next: null, newBest: newBest && r.score > 0, words: r.words.slice(-60),
-        wave: this.wave, coach: report,
+        wave: this.wave, coach: report, back: 'Modes',
       });
       return;
     }
@@ -805,7 +988,7 @@ export class Game {
     const results: ResultData = {
       won: this.won, level: L, wpm, acc, score: r.score, streak: r.best, stars,
       cleared: r.cleared, next: this.nextLevel ? this.nextLevel.name : null,
-      newBest: newBest && r.score > 0, words: r.words, coach: report,
+      newBest: newBest && r.score > 0, words: r.words, coach: report, back: 'Levels',
     };
     if (firstFinish) {
       this.startFinale(results);
@@ -893,6 +1076,30 @@ export class Game {
     });
   }
 
+  private copyDaily(): void {
+    if (!this.shareCopy) return;
+    this.sound.uiSelect();
+    const done = (ok: boolean) => this.hud.copied(ok);
+    // Older or locked-down browsers: copy through a hidden textarea instead.
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = this.shareCopy;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      ta.remove();
+      done(ok);
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(this.shareCopy).then(() => done(true), fallback);
+    else fallback();
+  }
+
   /** Practice results: accuracy on the keys the drill was built around. */
   private focusAccuracy(): { keys: string[]; acc: number } {
     const keys = this.drillKeys;
@@ -914,6 +1121,10 @@ export class Game {
   private tickMenu(dt: number): void {
     if (this.startIn < 0) return;
     this.startIn -= dt;
-    if (this.startIn < 0) this.startLevel(this.level);
+    if (this.startIn < 0) {
+      const go = this.pendingGo;
+      this.pendingGo = null;
+      go?.();
+    }
   }
 }

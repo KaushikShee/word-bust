@@ -1,5 +1,4 @@
 import type { LevelDef } from './config';
-import type { Progress } from './storage';
 import type { WordStat } from './game';
 import type { CoachReport } from './coach';
 
@@ -7,6 +6,26 @@ const pad = (n: number, len = 2) => String(Math.max(0, Math.floor(n))).padStart(
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const gems = (n: number, cls = 'gem') =>
   [0, 1, 2].map((i) => `<i class="${cls}${i < n ? ' on' : ''}" style="--d:${0.45 + i * 0.16}s"></i>`).join('');
+
+export interface MenuItem {
+  /** Short code in the first column: 01, ∞, DY… */
+  id: string;
+  /** What the player types to pick it. */
+  name: string;
+  tagline: string;
+  /** Right-hand column as plain text (or, when locked, the unlock hint). */
+  state: string;
+  /** Right-hand column as trusted HTML, e.g. gem rows; wins over `state`. */
+  stateHtml?: string;
+  locked: boolean;
+  accent?: boolean;
+}
+
+export interface MenuPage {
+  head: string;
+  foot: string;
+  stats: { wpm: number; stars: string; streak: number };
+}
 
 export interface ResultData {
   won: boolean;
@@ -26,6 +45,11 @@ export interface ResultData {
   coach?: CoachReport;
   /** Practice only: the drilled keys and how accurate they were. */
   practice?: { keys: string[]; acc: number } | null;
+  /** Sprint only: seconds the sprint lasted. */
+  sprint?: number;
+  daily?: { n: number; counted: boolean; streak: number; twist: string };
+  /** Where ⌫ goes: the campaign level list or the mode hub. */
+  back: 'Levels' | 'Modes';
 }
 
 /** Totals across all five levels, shown once on the victory finale. */
@@ -50,7 +74,7 @@ export class Hud {
   private q = <T extends HTMLElement = HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
   private last = { score: -1, mult: -1, lives: -1, prog: -1, danger: -1 };
   private levelRows: HTMLLIElement[] = [];
-  private levels: LevelDef[] = [];
+  private items: MenuItem[] = [];
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -75,14 +99,14 @@ export class Hud {
       <div class="menu hidden">
         <div class="menu-top">
           <div class="logo">WORD<b>BUST</b></div>
-          <div class="menu-stats"><span>BEST <em class="m-wpm">0 WPM</em></span><span>STARS <em class="m-stars">0 / 15</em></span></div>
+          <div class="menu-stats"><span>BEST <em class="m-wpm">0 WPM</em></span><span>STARS <em class="m-stars">0 / 15</em></span><span>DAILY STREAK <em class="m-streak">0 DAYS</em></span></div>
         </div>
         <div class="menu-head">
-          <span>TYPE A LEVEL'S NAME TO PLAY</span>
+          <span class="menu-head-label">TYPE A MODE TO PLAY</span>
           <span class="typed-wrap">typed: <span class="typed"></span><i class="caret"></i></span>
         </div>
         <ol class="levels"></ol>
-        <div class="menu-foot"><kbd>esc</kbd> pause in game · physical keyboard required</div>
+        <div class="menu-foot"></div>
       </div>
       <div class="banner hidden"><div class="banner-kicker"></div><div class="banner-title"></div><div class="banner-sub"></div></div>
       <div class="results hidden"></div>
@@ -114,30 +138,25 @@ export class Hud {
 
   // ---------- menu ----------
 
-  showMenu(levels: LevelDef[], p: Progress): void {
-    this.levels = levels;
+  showMenu(page: MenuPage, items: MenuItem[]): void {
+    this.items = items;
     this.hide('.hud', '.results', '.pause', '.banner');
-    this.q('.m-wpm').textContent = `${Math.max(0, ...p.wpm)} WPM`;
-    this.q('.m-stars').textContent = `${p.stars.reduce((a, b) => a + b, 0)} / ${p.stars.length * 3}`;
+    this.q('.m-wpm').textContent = `${page.stats.wpm} WPM`;
+    this.q('.m-stars').textContent = page.stats.stars;
+    this.q('.m-streak').textContent = `${page.stats.streak} DAY${page.stats.streak === 1 ? '' : 'S'}`;
+    this.q('.menu-head-label').textContent = page.head;
+    this.q('.menu-foot').innerHTML = page.foot;
     const list = this.q('.levels');
     list.innerHTML = '';
-    this.levelRows = levels.map((l, i) => {
+    this.levelRows = items.map((it, i) => {
       const li = document.createElement('li');
-      const endless = l.id > p.stars.length;
-      const locked = endless ? !p.finished : l.id > p.unlocked;
-      li.className = `lvl${locked ? ' locked' : ''}${endless ? ' endless' : ''}`;
+      li.className = `lvl${it.locked ? ' locked' : ''}${it.accent ? ' accent' : ''}`;
       li.style.setProperty('--i', String(i));
-      let state = locked ? `${LOCK}LOCKED` : gems(p.stars[i]);
-      if (endless) {
-        if (locked) state = `${LOCK}CLEAR ${pad(p.stars.length)}`;
-        else if (p.endlessWave > 0) state = `<span class="lvl-best">W${pad(p.endlessWave)} · ${p.endlessBest}</span>`;
-        else state = '<span class="lvl-best">NEW</span>';
-      }
       li.innerHTML = `
-        <span class="lvl-id">${endless ? '∞' : pad(l.id)}</span>
-        <span class="lvl-word">${[...l.name].map((c) => `<span class="ch">${c}</span>`).join('')}</span>
-        <span class="lvl-tag">${esc(l.tagline)}</span>
-        <span class="lvl-state">${state}</span>`;
+        <span class="lvl-id">${esc(it.id)}</span>
+        <span class="lvl-word">${[...it.name].map((c) => `<span class="ch">${c}</span>`).join('')}</span>
+        <span class="lvl-tag">${esc(it.tagline)}</span>
+        <span class="lvl-state">${it.locked ? `${LOCK}${esc(it.state)}` : it.stateHtml ?? `<span class="lvl-best">${esc(it.state)}</span>`}</span>`;
       list.appendChild(li);
       return li;
     });
@@ -145,12 +164,17 @@ export class Hud {
     this.show('.menu');
   }
 
+  /** Gem row for a level's stars, for menu items. */
+  gems(n: number): string {
+    return gems(n);
+  }
+
   menuTyped(buf: string): void {
     const b = buf.toUpperCase();
     this.q('.typed').textContent = b;
     this.levelRows.forEach((row, i) => {
-      const name = this.levels[i].name;
-      const match = b.length > 0 && name.startsWith(b) && !row.classList.contains('locked');
+      const name = this.items[i].name;
+      const match = b.length > 0 && name.startsWith(b) && !this.items[i].locked;
       row.classList.toggle('dim', b.length > 0 && !match);
       row.classList.toggle('active', match);
       row.querySelectorAll<HTMLElement>('.ch').forEach((ch, j) => ch.classList.toggle('on', match && j < b.length));
@@ -164,8 +188,8 @@ export class Hud {
     list.classList.add('deny');
   }
 
-  menuPick(id: number): void {
-    this.levelRows[id - 1]?.classList.add('picked');
+  menuPick(index: number): void {
+    this.levelRows[index]?.classList.add('picked');
   }
 
   hideMenu(): void {
@@ -176,11 +200,23 @@ export class Hud {
 
   showHud(l: LevelDef): void {
     this.hide('.menu', '.results', '.pause');
-    const endless = l.count === Infinity;
+    const endless = l.id === 6;
     const practice = l.id === 7;
-    this.q('.lvl-num').textContent = endless ? '∞' : practice ? 'PR' : pad(l.id);
+    const daily = l.id === 8;
+    const sprint = l.id === 9;
+    this.q('.lvl-num').textContent = endless ? '∞' : practice ? 'PR' : daily ? 'DY' : sprint ? '60' : pad(l.id);
+    this.q('.lvl-num').classList.remove('warn');
     this.q('.lvl-label').textContent = l.name;
-    this.q('.lvl-name .dim').textContent = endless ? '· WAVE 01' : practice ? '· NO LIVES LOST' : '/ 05';
+    this.q('.lvl-name .dim').textContent = endless
+      ? '· WAVE 01'
+      : practice
+        ? '· NO LIVES LOST'
+        : daily
+          ? `· ${l.tagline.toUpperCase()}`
+          : sprint
+            ? '· SECONDS LEFT'
+            : '/ 05';
+    this.q('.hud').classList.toggle('no-lives', practice || sprint);
     this.last = { score: -1, mult: -1, lives: -1, prog: -1, danger: -1 };
     this.show('.hud');
   }
@@ -188,6 +224,13 @@ export class Hud {
   hideHud(): void {
     this.hide('.hud');
     this.setDanger(0);
+  }
+
+  /** Sprint countdown in the level-number slot; turns red for the last seconds. */
+  setClock(secs: number, warn: boolean): void {
+    const el = this.q('.lvl-num');
+    el.textContent = pad(secs);
+    el.classList.toggle('warn', warn);
   }
 
   setWave(n: number): void {
@@ -273,6 +316,14 @@ export class Hud {
       title = `Made it to wave ${r.wave}.`;
       status = 'RUN OVER';
       id = '∞';
+    } else if (r.sprint) {
+      title = `${r.cleared} words in ${r.sprint} s.`;
+      status = 'TIME';
+      id = 'SP';
+    } else if (r.daily) {
+      title = r.won ? 'Daily cleared.' : 'Three got through.';
+      status = `#${r.daily.n} · ${r.daily.counted ? (r.won ? 'CLEARED' : 'BROKE THROUGH') : 'REPLAY · NOT COUNTED'}`;
+      id = 'DY';
     } else if (r.practice) {
       const keys = r.practice.keys.map((k) => k.toUpperCase()).join(', ');
       title = keys ? `${keys} at ${Math.round(r.practice.acc * 100)}%.` : 'Drill done.';
@@ -292,7 +343,13 @@ export class Hud {
         <div class="res-kicker${r.won || (endless && r.newBest) ? '' : ' bad'}">${id} · ${r.level.name} · ${status}</div>
         <div class="res-title-row">
           <h1 class="res-title">${title}</h1>
-          ${endless || practice ? '' : `<div class="res-gems">${gems(r.stars, 'gem big')}</div>`}
+          ${
+            r.daily
+              ? `<div class="res-streak"><b>${r.daily.streak}</b><span>DAY STREAK</span></div>`
+              : endless || practice || r.sprint
+                ? ''
+                : `<div class="res-gems">${gems(r.stars, 'gem big')}</div>`
+          }
         </div>
       </div>
       <div class="res-grid">
@@ -301,7 +358,7 @@ export class Hud {
         <div class="cell list">
           <div><span>SCORE</span><b>${pad(r.score, 6)}${r.newBest ? ' <em class="best">BEST</em>' : ''}</b></div>
           <div><span>BEST STREAK</span><b>${r.streak}</b></div>
-          <div><span>WORDS</span><b>${endless ? r.cleared : `${r.cleared} / ${r.level.count}`}</b></div>
+          <div><span>WORDS</span><b>${endless || r.sprint ? r.cleared : `${r.cleared} / ${r.level.count}`}</b></div>
         </div>
         <div class="cell chart">
           <span class="cap">TIME TO BREAK, PER WORD</span>
@@ -315,10 +372,11 @@ export class Hud {
           practice
             ? `<div class="act primary"><kbd>P</kbd>Drill again${drill ? ` · ${drill}` : ''}</div>`
             : `${r.next ? `<div class="act primary"><kbd>SPACE</kbd>${r.level.id >= 5 ? 'Play' : 'Next level ·'} ${r.next}</div>` : ''}
-        <div class="act${r.next ? '' : ' primary'}"><kbd>ENTER</kbd>${endless ? 'Run again' : r.won ? 'Replay' : 'Try again'}</div>
+        ${r.daily ? '<div class="act primary copy"><kbd>C</kbd><span>Copy result</span></div>' : ''}
+        <div class="act${r.next || r.daily ? '' : ' primary'}"><kbd>ENTER</kbd>${endless ? 'Run again' : r.sprint ? 'Again' : r.won ? 'Replay' : 'Try again'}</div>
         <div class="act"><kbd>P</kbd>Practice${drill ? ` · ${drill}` : ''}</div>`
         }
-        <div class="act"><kbd>⌫</kbd>Levels</div>
+        <div class="act"><kbd>⌫</kbd>${r.back}</div>
       </div>`;
     el.classList.remove('finale');
     el.classList.toggle('has-coach', !!r.coach);
@@ -344,6 +402,12 @@ export class Hud {
         <div class="coach-head"><span class="cap">COACH</span><span class="pace">${pace}</span><span class="heat-note">KEYBOARD BELOW · KEY ACCURACY THIS RUN</span></div>
         <div class="coach-tips">${tips}</div>
       </div>`;
+  }
+
+  /** Confirm the daily result reached the clipboard (or say it didn't). */
+  copied(ok: boolean): void {
+    const el = this.root.querySelector<HTMLElement>('.act.copy span');
+    if (el) el.textContent = ok ? 'Copied to clipboard' : 'Copy blocked by browser';
   }
 
   /** Shown once, after BLACKOUT is first cleared and the five names have blown up. */

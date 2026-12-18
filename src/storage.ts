@@ -13,6 +13,30 @@ export interface Progress {
   finished: boolean;
   endlessBest: number;
   endlessWave: number;
+  /** Most words broken in one sprint, and that run's WPM. */
+  sprintBest: number;
+  sprintWpm: number;
+  daily: DailyProgress;
+}
+
+export interface DailyResult {
+  day: number;
+  wpm: number;
+  acc: number;
+  score: number;
+  cleared: number;
+  count: number;
+  won: boolean;
+  share: string;
+}
+
+export interface DailyProgress {
+  /** Daily number of the last counted attempt; 0 = never played. */
+  last: number;
+  streak: number;
+  bestStreak: number;
+  /** The first (counted) attempt of the most recent day played. */
+  result: DailyResult | null;
 }
 
 function fresh(): Progress {
@@ -24,6 +48,9 @@ function fresh(): Progress {
     finished: false,
     endlessBest: 0,
     endlessWave: 0,
+    sprintBest: 0,
+    sprintWpm: 0,
+    daily: { last: 0, streak: 0, bestStreak: 0, result: null },
   };
 }
 
@@ -42,6 +69,14 @@ export function loadProgress(): Progress {
       finished: Boolean(p.finished) || (Number(p.stars?.[LEVELS.length - 1]) || 0) > 0,
       endlessBest: Number(p.endlessBest) || 0,
       endlessWave: Number(p.endlessWave) || 0,
+      sprintBest: Number(p.sprintBest) || 0,
+      sprintWpm: Number(p.sprintWpm) || 0,
+      daily: {
+        last: Number(p.daily?.last) || 0,
+        streak: Number(p.daily?.streak) || 0,
+        bestStreak: Number(p.daily?.bestStreak) || 0,
+        result: p.daily?.result && typeof p.daily.result.share === 'string' ? p.daily.result : null,
+      },
     };
   } catch {
     return fresh();
