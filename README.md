@@ -40,6 +40,7 @@ Stars: clear = 1, 90%+ accuracy = 2, 96%+ accuracy with no lives lost = 3. Progr
 | `src/fx.ts` | Pooled sparks, rings, smoke; `shatter()` throws shards with hot edges that cool to black |
 | `src/audio.ts` | Web Audio synth SFX + adaptive music |
 | `src/hud.ts`, `src/style.css` | DOM overlay: HUD, menu, results |
+| `src/coach.ts` | Typing coach: per-keystroke tracker, tip rules, 20-run history in localStorage, weak-key practice drills |
 | `src/config.ts` | Colors, lane tuning, level definitions and word lists |
 | `scripts/build-font.mjs` | Regenerates `src/assets/unbounded-black.typeface.json` from the Unbounded 900 font (`node scripts/build-font.mjs`) |
 
@@ -48,3 +49,7 @@ Tuning lives in `src/config.ts` (`LANE`, per-level `speed`/`gap`/`count`).
 ## Look: Studio Kiln
 
 Ink `#0B0B0C` room, graphite keyboard, bone `#ECE8DF` ceramic letters. Volt `#D8FF3C` means power (hits, streak glow, multiplier); signal `#FF5A36` means danger (crashes, lost lives). Type is Unbounded 900 for display and IBM Plex Mono for UI. `prefers-reduced-motion` turns off camera shake, word tremor and the hit-stop.
+
+## Coach & practice
+
+Every run records each keystroke: per-key hits and misses, wrong-key pairs, gaps between keys, letter-pair timing, word start delay, misses near the keyboard and how crashes happened. The results screen shows typing speed (WPM while actually typing), a pace band with the next goal, two things to fix and one strength, and colours the 3D keyboard by key accuracy. Press **P** on any results screen for a 16-word practice drill built from the weakest keys and slowest letter pairs; practice never costs a life. The last 20 runs are kept in `localStorage` (`wordbust.coach.v1`) for trend tips such as "P is improving".

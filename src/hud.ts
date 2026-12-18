@@ -1,6 +1,7 @@
 import type { LevelDef } from './config';
 import type { Progress } from './storage';
 import type { WordStat } from './game';
+import type { CoachReport } from './coach';
 
 const pad = (n: number, len = 2) => String(Math.max(0, Math.floor(n))).padStart(len, '0');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -22,6 +23,9 @@ export interface ResultData {
   words: WordStat[];
   /** Endless only: the wave the run reached. */
   wave?: number;
+  coach?: CoachReport;
+  /** Practice only: the drilled keys and how accurate they were. */
+  practice?: { keys: string[]; acc: number } | null;
 }
 
 /** Totals across all five levels, shown once on the victory finale. */
@@ -173,9 +177,10 @@ export class Hud {
   showHud(l: LevelDef): void {
     this.hide('.menu', '.results', '.pause');
     const endless = l.count === Infinity;
-    this.q('.lvl-num').textContent = endless ? '∞' : pad(l.id);
+    const practice = l.id === 7;
+    this.q('.lvl-num').textContent = endless ? '∞' : practice ? 'PR' : pad(l.id);
     this.q('.lvl-label').textContent = l.name;
-    this.q('.lvl-name .dim').textContent = endless ? '· WAVE 01' : '/ 05';
+    this.q('.lvl-name .dim').textContent = endless ? '· WAVE 01' : practice ? '· NO LIVES LOST' : '/ 05';
     this.last = { score: -1, mult: -1, lives: -1, prog: -1, danger: -1 };
     this.show('.hud');
   }
@@ -260,12 +265,21 @@ export class Hud {
     this.setDanger(0);
     const el = this.q('.results');
     const endless = r.wave !== undefined;
+    const practice = !!r.practice;
     let title = !r.won ? 'Three words got through.' : r.stars === 3 ? 'Nothing got through.' : 'Level cleared.';
     let status = r.won ? 'CLEARED' : 'BROKE THROUGH';
+    let id = pad(r.level.id);
     if (endless) {
       title = `Made it to wave ${r.wave}.`;
       status = 'RUN OVER';
+      id = '∞';
+    } else if (r.practice) {
+      const keys = r.practice.keys.map((k) => k.toUpperCase()).join(', ');
+      title = keys ? `${keys} at ${Math.round(r.practice.acc * 100)}%.` : 'Drill done.';
+      status = 'DRILL DONE';
+      id = 'PR';
     }
+    const drill = r.coach?.drill.map((k) => k.toUpperCase()).join(' ') ?? '';
     const maxSecs = Math.max(1, ...r.words.map((w) => w.secs));
     const bars = r.words
       .map((w) => {
@@ -275,10 +289,10 @@ export class Hud {
       .join('');
     el.innerHTML = `
       <div class="res-head">
-        <div class="res-kicker${r.won || (endless && r.newBest) ? '' : ' bad'}">${endless ? '∞' : pad(r.level.id)} · ${r.level.name} · ${status}</div>
+        <div class="res-kicker${r.won || (endless && r.newBest) ? '' : ' bad'}">${id} · ${r.level.name} · ${status}</div>
         <div class="res-title-row">
           <h1 class="res-title">${title}</h1>
-          ${endless ? '' : `<div class="res-gems">${gems(r.stars, 'gem big')}</div>`}
+          ${endless || practice ? '' : `<div class="res-gems">${gems(r.stars, 'gem big')}</div>`}
         </div>
       </div>
       <div class="res-grid">
@@ -295,14 +309,41 @@ export class Hud {
           <div class="legend"><span><i></i> clean</span><span><i class="bad"></i> miss or crash</span></div>
         </div>
       </div>
+      ${r.coach ? this.coachHtml(r.coach) : ''}
       <div class="res-actions">
-        ${r.next ? `<div class="act primary"><kbd>SPACE</kbd>${r.level.id >= 5 ? 'Play' : 'Next level ·'} ${r.next}</div>` : ''}
+        ${
+          practice
+            ? `<div class="act primary"><kbd>P</kbd>Drill again${drill ? ` · ${drill}` : ''}</div>`
+            : `${r.next ? `<div class="act primary"><kbd>SPACE</kbd>${r.level.id >= 5 ? 'Play' : 'Next level ·'} ${r.next}</div>` : ''}
         <div class="act${r.next ? '' : ' primary'}"><kbd>ENTER</kbd>${endless ? 'Run again' : r.won ? 'Replay' : 'Try again'}</div>
+        <div class="act"><kbd>P</kbd>Practice${drill ? ` · ${drill}` : ''}</div>`
+        }
         <div class="act"><kbd>⌫</kbd>Levels</div>
       </div>`;
     el.classList.remove('finale');
+    el.classList.toggle('has-coach', !!r.coach);
     this.show('.results');
     el.querySelectorAll<HTMLElement>('[data-count]').forEach((n) => this.countUp(n, Number(n.dataset.count)));
+  }
+
+  private coachHtml(c: CoachReport): string {
+    const goal = c.pace.goal ? ` · NEXT GOAL <b>${c.pace.goal}</b>` : '';
+    const pace = c.pace.wpm > 0 ? `TYPING SPEED <b>${c.pace.wpm} WPM</b> · ${c.pace.band.toUpperCase()}${goal}` : '';
+    const tips = c.tips
+      .map(
+        (t, i) => `
+        <div class="tip ${t.kind}" style="--d:${0.35 + i * 0.12}s">
+          <span class="tip-kind">${t.kind === 'fix' ? 'FIX' : 'STRENGTH'}</span>
+          <b>${esc(t.title)}</b>
+          <p>${esc(t.body)}</p>
+        </div>`,
+      )
+      .join('');
+    return `
+      <div class="coach">
+        <div class="coach-head"><span class="cap">COACH</span><span class="pace">${pace}</span><span class="heat-note">KEYBOARD BELOW · KEY ACCURACY THIS RUN</span></div>
+        <div class="coach-tips">${tips}</div>
+      </div>`;
   }
 
   /** Shown once, after BLACKOUT is first cleared and the five names have blown up. */
@@ -338,6 +379,7 @@ export class Hud {
         <div class="act"><kbd>⌫</kbd>Levels</div>
       </div>`;
     el.classList.add('finale');
+    el.classList.remove('has-coach');
     this.show('.results');
     el.querySelectorAll<HTMLElement>('[data-count]').forEach((n) => this.countUp(n, Number(n.dataset.count)));
   }

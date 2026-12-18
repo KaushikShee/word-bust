@@ -274,6 +274,8 @@ export class Word {
   focus = 0.55;
   armed = false;
   frontAt = -1;
+  /** Run time when the front word came within reach (past the catch-up zone); -1 until then. */
+  readyAt = -1;
   missed = false;
 
   constructor(readonly text: string, kit: GlyphKit, maxWidth = 13, capHeight = 3.6) {

@@ -12,12 +12,14 @@ import {
   LANE,
   LEVELS,
   MAX_MULT,
+  PRACTICE,
   STREAK_FOR_FULL_GLOW,
   STREAK_PER_MULT,
   type LevelDef,
   type Twist,
 } from './config';
 import { loadProgress, saveProgress, type Progress } from './storage';
+import { Tracker, buildDrill, coach, loadHistory, saveRun, type RunSummary } from './coach';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'finale' | 'results';
 
@@ -116,6 +118,13 @@ export class Game {
   private wave = 1;
   private recent: string[] = [];
 
+  // Typing coach.
+  private tracker = new Tracker();
+  private history: RunSummary[] = loadHistory();
+  private drillKeys: string[] = [];
+  private drillPairs: string[] = [];
+  private dangerNow = 0;
+
   private menuBuf = '';
   private time = 0;
   private lastFrame = 0;
@@ -144,6 +153,10 @@ export class Game {
 
   private get endless(): boolean {
     return this.level === ENDLESS;
+  }
+
+  private get practice(): boolean {
+    return this.level === PRACTICE;
   }
 
   start(): void {
@@ -238,6 +251,7 @@ export class Game {
         if (k === 'Enter') this.startLevel(this.level);
         else if (k === 'Backspace' || k === 'Escape') this.enterMenu();
         else if (k === ' ' && this.nextLevel) this.startLevel(this.nextLevel);
+        else if (ch === 'p' && !this.finale) this.startLevel(PRACTICE);
         break;
     }
   }
@@ -319,6 +333,7 @@ export class Game {
     this.startIn = -1;
     this.endIn = -1;
     this.setTwists([]);
+    this.keyboard.setHeat(null);
     this.stage.setGlow(0);
     this.stage.danger = 0;
     this.hud.setDanger(0);
@@ -331,7 +346,11 @@ export class Game {
     this.fx.clear();
     this.level = def;
     this.queue = [];
-    if (def !== ENDLESS) {
+    this.tracker = new Tracker();
+    this.keyboard.setHeat(null);
+    if (def === PRACTICE) {
+      this.queue = buildDrill(this.drillKeys, this.drillPairs, def.count);
+    } else if (def !== ENDLESS) {
       const pool = shuffle([...def.pool]);
       while (pool.length < def.count) pool.push(...shuffle([...def.pool]));
       this.queue = pool.slice(0, def.count);
@@ -353,6 +372,9 @@ export class Game {
     if (def === ENDLESS) {
       this.hud.setWave(1);
       this.hud.banner('WAVE 01', 'ENDLESS', def.tagline);
+    } else if (def === PRACTICE) {
+      const focus = this.drillKeys.length ? `Focus: ${this.drillKeys.map((k) => k.toUpperCase()).join(' · ')}` : 'Mixed keys. No lives lost';
+      this.hud.banner('DRILL', 'PRACTICE', focus);
     } else {
       this.hud.banner(`LEVEL ${pad(def.id)}`, def.name, def.tagline);
     }
@@ -463,6 +485,7 @@ export class Game {
     const f = this.words[0];
     this.keyboard.setHint(f && !this.dark ? f.next : null);
     const danger = f ? THREE.MathUtils.clamp((f.z + 15) / (LANE.crashZ + 15), 0, 1) : 0;
+    this.dangerNow = danger;
     this.stage.danger = danger * danger;
     this.hud.setDanger(danger > 0.55 ? (danger - 0.55) / 0.45 : 0);
 
@@ -518,6 +541,7 @@ export class Game {
         w.arm(this.kit);
         w.frontAt = this.run.time;
       }
+      if (i === 0 && w.readyAt < 0 && w.z > LANE.catchUpZ) w.readyAt = this.run.time;
       w.focus += ((i === 0 ? 1 : 0.55) - w.focus) * (1 - Math.exp(-10 * dt));
       const appear = easeOutBack(Math.min(1, w.age / 0.55));
       w.group.scale.setScalar(w.size * w.focus * Math.max(0.001, appear) * (1 + w.punch * 0.06));
@@ -558,6 +582,12 @@ export class Game {
     }
     r.typed++;
     const keyTop = this.keyboard.keyTop(ch, this.v2);
+    if (!this.quiet) {
+      this.tracker.key({
+        word: w, frontAt: w.readyAt >= 0 ? w.readyAt : r.time, expected: w.next, typed: ch,
+        after: w.text[w.index + 1], danger: this.dangerNow, t: r.time,
+      });
+    }
 
     if (ch !== w.next) {
       r.streak = 0;
@@ -661,7 +691,9 @@ export class Game {
   private crash(w: Word): void {
     const r = this.run;
     r.crashed++;
-    r.lives--;
+    // Practice never costs a life: it is for learning, not surviving.
+    if (!this.practice) r.lives--;
+    this.tracker.crash(w.index > 0);
     r.streak = 0;
     r.mult = 1;
     r.words.push({ secs: r.time - w.frontAt, miss: true, crash: true });
@@ -723,6 +755,25 @@ export class Game {
     const acc = r.typed ? r.correct / r.typed : 0;
     const wpm = r.time > 0 ? r.correct / 5 / (r.time / 60) : 0;
 
+    const report = coach(this.tracker, { acc, bestStreak: r.best }, this.history);
+    const drillAcc = this.practice ? this.focusAccuracy() : null;
+    this.history = saveRun(this.history, this.tracker, acc);
+    this.drillKeys = report.drill;
+    this.drillPairs = this.tracker.slowPairs().slice(0, 2).map((p) => p.pair);
+    this.keyboard.setHeat(this.tracker.accuracy());
+
+    if (this.practice) {
+      this.nextLevel = null;
+      this.mode = 'results';
+      this.stage.setGlow(0.3);
+      this.hud.showResults({
+        won: true, level: L, wpm, acc, score: r.score, streak: r.best, stars: 0,
+        cleared: r.cleared, next: null, newBest: false, words: r.words, coach: report,
+        practice: drillAcc,
+      });
+      return;
+    }
+
     if (this.endless) {
       const newBest = r.score > p.endlessBest;
       p.endlessBest = Math.max(p.endlessBest, r.score);
@@ -734,7 +785,7 @@ export class Game {
       this.hud.showResults({
         won: false, level: L, wpm, acc, score: r.score, streak: r.best, stars: 0,
         cleared: r.cleared, next: null, newBest: newBest && r.score > 0, words: r.words.slice(-60),
-        wave: this.wave,
+        wave: this.wave, coach: report,
       });
       return;
     }
@@ -754,7 +805,7 @@ export class Game {
     const results: ResultData = {
       won: this.won, level: L, wpm, acc, score: r.score, streak: r.best, stars,
       cleared: r.cleared, next: this.nextLevel ? this.nextLevel.name : null,
-      newBest: newBest && r.score > 0, words: r.words,
+      newBest: newBest && r.score > 0, words: r.words, coach: report,
     };
     if (firstFinish) {
       this.startFinale(results);
@@ -769,6 +820,7 @@ export class Game {
 
   private startFinale(results: ResultData): void {
     this.clearWords();
+    this.keyboard.setHeat(null);
     this.mode = 'finale';
     this.quiet = true;
     this.finale = { step: 0, t: 0, phase: 'wait', results };
@@ -839,6 +891,18 @@ export class Game {
       bestWpm: Math.max(...p.wpm),
       totalScore: p.best.reduce((a, b) => a + b, 0),
     });
+  }
+
+  /** Practice results: accuracy on the keys the drill was built around. */
+  private focusAccuracy(): { keys: string[]; acc: number } {
+    const keys = this.drillKeys;
+    let hit = 0;
+    let miss = 0;
+    for (const k of keys) {
+      hit += this.tracker.keys[k]?.hit ?? 0;
+      miss += this.tracker.keys[k]?.miss ?? 0;
+    }
+    return { keys, acc: hit + miss ? hit / (hit + miss) : 1 };
   }
 
   private toScreen(v: THREE.Vector3): { x: number; y: number } {

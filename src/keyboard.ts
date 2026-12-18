@@ -49,6 +49,8 @@ export class Keyboard {
   private keys = new Map<string, Key>();
   private all: Key[] = [];
   private hint: string | null = null;
+  /** Per-key accuracy shown as colour on the results screen; null when off. */
+  private heat: Map<string, number> | null = null;
   private rimMat: THREE.MeshBasicMaterial;
   private tmpColor = new THREE.Color();
 
@@ -137,6 +139,11 @@ export class Keyboard {
     this.hint = ch;
   }
 
+  /** Colour keys by accuracy (1 = clean volt, lower = towards signal red). Untried keys stay dark. */
+  setHeat(acc: Map<string, number> | null): void {
+    this.heat = acc;
+  }
+
   press(ch: string, kind: PressKind): void {
     const k = this.keys.get(ch);
     if (!k) return;
@@ -181,7 +188,13 @@ export class Keyboard {
 
       const isHint = this.hint === k.ch;
       const pulse = 0.5 + 0.5 * Math.sin(time * 9);
-      if (k.flash > 0.01) {
+      const heat = this.heat?.get(k.ch);
+      const bad = heat === undefined ? 0 : THREE.MathUtils.clamp((1 - heat) / 0.25, 0, 1);
+      if (heat !== undefined) this.tmpColor.copy(C_ACCENT).lerp(C_BAD, bad);
+      if (heat !== undefined && k.flash <= 0.01) {
+        k.capMat.emissive.copy(this.tmpColor);
+        k.capMat.emissiveIntensity = 0.16 + bad * 0.5;
+      } else if (k.flash > 0.01) {
         k.capMat.emissive.copy(k.flashColor);
         k.capMat.emissiveIntensity = k.flash * 1.8;
       } else if (isHint) {
@@ -194,7 +207,9 @@ export class Keyboard {
 
       if (k.legendMat) {
         const c = this.tmpColor;
-        if (k.flash > 0.01) {
+        if (heat !== undefined && k.flash <= 0.01) {
+          c.copy(C_ACCENT).lerp(C_BAD, bad).multiplyScalar(1.4 + bad * 1.2);
+        } else if (k.flash > 0.01) {
           c.copy(C_LEGEND).lerp(k.flashColor, k.flash).multiplyScalar(1 + k.flash * 3);
         } else if (isHint) {
           c.copy(C_ACCENT).multiplyScalar(1.8 + pulse * 1.2);

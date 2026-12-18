@@ -128,3 +128,15 @@ export const ENDLESS: LevelDef = {
   gap: 13,
   pool: [],
 };
+
+/** Drill built from the player's weak keys; its words come from the coach, not this table. */
+export const PRACTICE: LevelDef = {
+  id: 7,
+  name: 'PRACTICE',
+  tagline: 'Drill your weak keys',
+  twist: 'none',
+  count: 16,
+  speed: [2.8, 3.6],
+  gap: 12,
+  pool: [],
+};

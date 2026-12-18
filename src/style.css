@@ -943,3 +943,104 @@ kbd {
   line-height: 1.5;
   color: var(--soft);
 }
+
+/* ---------- Coach ---------- */
+
+.results.has-coach {
+  padding-top: clamp(18px, 4vh, 56px);
+  gap: clamp(12px, 2.4vh, 28px);
+}
+
+.results.has-coach .hero {
+  font-size: clamp(48px, 8.5vh, 104px);
+}
+
+.results.has-coach .cell {
+  padding-top: clamp(10px, 2vh, 24px);
+  padding-bottom: clamp(10px, 2vh, 24px);
+}
+
+.results.has-coach .res-title {
+  font-size: clamp(30px, 4.4vw, 60px);
+}
+
+.coach-head {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--soft);
+}
+
+.coach-head .cap {
+  color: var(--volt);
+}
+
+.pace b {
+  font-weight: 600;
+  color: var(--bone);
+}
+
+.heat-note {
+  margin-left: auto;
+  color: var(--fog);
+}
+
+.coach-tips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(236, 232, 223, 0.05);
+  border: 1px solid rgba(236, 232, 223, 0.08);
+  border-top: 2px solid var(--signal);
+  animation: rise 0.45s backwards cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  animation-delay: var(--d);
+}
+
+.tip.good {
+  border-top-color: var(--volt);
+}
+
+.tip-kind {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--signal);
+}
+
+.tip.good .tip-kind {
+  color: var(--volt);
+}
+
+.tip b {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.tip p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+
+@media (max-width: 860px) {
+  .coach-tips {
+    grid-template-columns: 1fr;
+  }
+  .heat-note {
+    display: none;
+  }
+}
